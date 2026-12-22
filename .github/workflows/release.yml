@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release tag (e.g. v1.8.9). Leave empty to bump the latest patch version.'
+        description: 'Release tag (e.g. v1.8.9). Leave empty to use the build date (vYYYY.MM.DD, UTC).'
         required: false
         type: string
 
@@ -42,31 +42,24 @@ jobs:
           set -euo pipefail
           if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
             tag="${GITHUB_REF_NAME}"
-          else
-            if [[ -n "${INPUT_VERSION:-}" ]]; then
-              tag="${INPUT_VERSION}"
-              if [[ "$tag" != v* ]]; then
-                tag="v$tag"
-              fi
-            else
-              git fetch --tags --force
-              latest="$(git tag -l 'v*' --sort=-v:refname | head -n 1)"
-              if [[ -z "$latest" ]]; then
-                tag="v0.1.0"
-              else
-                base="${latest#v}"
-                base="${base%%-*}"
-                IFS='.' read -r major minor patch <<< "$base"
-                major="${major:-0}"
-                minor="${minor:-0}"
-                patch="${patch:-0}"
-                tag="v${major}.${minor}.$((patch + 1))"
-              fi
+          elif [[ -n "${INPUT_VERSION:-}" ]]; then
+            tag="${INPUT_VERSION}"
+            if [[ "$tag" != v* ]]; then
+              tag="v$tag"
             fi
             if git rev-parse -q --verify "refs/tags/${tag}" >/dev/null; then
               echo "::error::Tag ${tag} already exists"
               exit 1
             fi
+          else
+            git fetch --tags --force
+            base="v$(date -u +'%Y.%m.%d')"
+            tag="$base"
+            suffix=2
+            while git rev-parse -q --verify "refs/tags/${tag}" >/dev/null; do
+              tag="${base}-${suffix}"
+              suffix=$((suffix + 1))
+            done
           fi
           echo "tag=${tag}" >> "$GITHUB_OUTPUT"
       - name: Create and push tag
