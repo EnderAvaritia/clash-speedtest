@@ -1,28 +1,86 @@
-name: goreleaser
+name: release
 
 on:
   push:
+    branches:
+      - main
     tags:
-      - '*'
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release tag (e.g. v1.8.9). Leave empty to bump the latest patch version.'
+        required: false
+        type: string
 
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  goreleaser:
+  release:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - run: git fetch --force --tags
-      - uses: actions/setup-go@v4
+      - uses: actions/setup-go@v5
         with:
-          go-version: stable
-      - uses: goreleaser/goreleaser-action@v4
+          go-version-file: go.mod
+      - name: Run tests
+        run: |
+          go vet ./...
+          go test ./...
+      - name: Determine release tag
+        id: version
+        env:
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            tag="${GITHUB_REF_NAME}"
+          else
+            if [[ -n "${INPUT_VERSION:-}" ]]; then
+              tag="${INPUT_VERSION}"
+              if [[ "$tag" != v* ]]; then
+                tag="v$tag"
+              fi
+            else
+              git fetch --tags --force
+              latest="$(git tag -l 'v*' --sort=-v:refname | head -n 1)"
+              if [[ -z "$latest" ]]; then
+                tag="v0.1.0"
+              else
+                base="${latest#v}"
+                base="${base%%-*}"
+                IFS='.' read -r major minor patch <<< "$base"
+                major="${major:-0}"
+                minor="${minor:-0}"
+                patch="${patch:-0}"
+                tag="v${major}.${minor}.$((patch + 1))"
+              fi
+            fi
+            if git rev-parse -q --verify "refs/tags/${tag}" >/dev/null; then
+              echo "::error::Tag ${tag} already exists"
+              exit 1
+            fi
+          fi
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+      - name: Create and push tag
+        if: github.ref_type != 'tag'
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          git tag "$TAG"
+          git push origin "refs/tags/$TAG"
+      - name: Run GoReleaser
+        uses: goreleaser/goreleaser-action@v6
         with:
           distribution: goreleaser
-          version: latest
+          version: "~> v2"
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
