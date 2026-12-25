@@ -85,6 +85,9 @@ func buildDetailContent(result *speedtester.Result, width int, mode speedtester.
 		"",
 		fmt.Sprintf("Latency: %s", result.FormatLatency()),
 	}
+	if result.LatencyError != "" {
+		lines = appendWrappedValue(lines, "Latency Error:", result.FormatLatencyError(), width)
+	}
 	if !mode.IsFast() {
 		lines = append(lines,
 			fmt.Sprintf("Jitter: %s", result.FormatJitter()),
@@ -98,7 +101,13 @@ func buildDetailContent(result *speedtester.Result, width int, mode speedtester.
 			lines = appendWrappedValue(lines, "Upload Error:", result.FormatUploadError(), width)
 		}
 	}
-	lines = append(lines, "", "Press ESC to close details.")
+	if result.Unlock != nil && len(result.Unlock.Results) > 0 {
+		lines = append(lines, "", "Unlock:")
+		for _, item := range result.Unlock.Results {
+			lines = appendWrappedValue(lines, " ", item.FormatDetail(), width)
+		}
+	}
+	lines = append(lines, "", "Press R to retest this node. Press ESC to close details.")
 	return strings.Join(lines, "\n")
 }
 

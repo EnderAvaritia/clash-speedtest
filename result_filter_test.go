@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/faceair/clash-speedtest/speedtester"
+	"github.com/faceair/clash-speedtest/unlock"
 )
 
 func TestResultFilterMatch(t *testing.T) {
@@ -62,6 +63,21 @@ func TestResultFilterMatch(t *testing.T) {
 		result.DownloadSpeed = 0
 		if !filter.Match(result) {
 			t.Fatalf("expected fast mode to ignore download speed")
+		}
+	})
+
+	t.Run("rejects dead nodes even with maxPacketLoss 100", func(t *testing.T) {
+		filter := resultFilter{
+			mode:             speedtester.SpeedModeFast,
+			maxLatency:       time.Second,
+			maxPacketLoss:    100,
+			minDownloadSpeed: 0,
+		}
+		dead := validResult()
+		dead.Latency = 0
+		dead.PacketLoss = 100
+		if filter.Match(dead) {
+			t.Fatalf("expected dead node to be rejected by resultFilter")
 		}
 	})
 
@@ -145,5 +161,36 @@ func TestEarlyStopperShouldContinue(t *testing.T) {
 
 	if _, err := newEarlyStopper(-1, filter); err == nil {
 		t.Fatalf("expected negative limit to fail")
+	}
+}
+
+func TestResultFilterRequireUnlock(t *testing.T) {
+	filter := resultFilter{
+		mode:          speedtester.SpeedModeFast,
+		maxLatency:    time.Second,
+		maxPacketLoss: 100,
+		requireUnlock: []unlock.Platform{unlock.PlatformNetflix, unlock.PlatformOpenAI},
+	}
+	base := func(res *unlock.CheckResult) *speedtester.Result {
+		return &speedtester.Result{
+			Latency:     100 * time.Millisecond,
+			ProxyConfig: map[string]any{"name": "n", "server": "1.1.1.1"},
+			Unlock:      res,
+		}
+	}
+	if filter.Match(base(nil)) {
+		t.Fatal("expected nil unlock result to fail requirement")
+	}
+	if filter.Match(base(&unlock.CheckResult{Results: []unlock.Result{
+		{Platform: unlock.PlatformNetflix, Status: unlock.StatusOriginalsOnly, Region: "JP"},
+		{Platform: unlock.PlatformOpenAI, Status: unlock.StatusUnlocked, Region: "US"},
+	}})) {
+		t.Fatal("expected originals-only netflix to fail full unlock requirement")
+	}
+	if !filter.Match(base(&unlock.CheckResult{Results: []unlock.Result{
+		{Platform: unlock.PlatformNetflix, Status: unlock.StatusUnlocked, Region: "JP"},
+		{Platform: unlock.PlatformOpenAI, Status: unlock.StatusUnlocked, Region: "US"},
+	}})) {
+		t.Fatal("expected fully unlocked node to match")
 	}
 }

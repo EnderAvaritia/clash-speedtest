@@ -51,7 +51,7 @@ Usage of clash-speedtest:
   -c string
         configuration file path, also support http(s) url
   -ua string
-        User-Agent for fetching config from http(s) URL (default: mihomo kernel UA, e.g. mihomo/1.10.0)
+        User-Agent for fetching config from http(s) URL (default: the mihomo kernel one, clash.meta/<version>)
   -f string
         filter proxies by name, use regexp (default ".*")
   -b string
@@ -67,7 +67,15 @@ Usage of clash-speedtest:
   -timeout duration
         timeout for testing proxies (default 5s)
   -concurrent int
-        download concurrent size (default 4)
+        per-node download/upload concurrent connections (default 4)
+  -parallel int
+        number of proxies tested in parallel (1 tests sequentially) (default 1)
+  -unlock string
+        comma-separated streaming/AI platforms to check (netflix,youtube,disney,openai,claude,tiktok,all)
+  -unlock-require string
+        require these platforms to be fully unlocked for output filtering and early-stop
+  -unlock-timeout duration
+        timeout for per-node unlock checks (default 5s)
   -output string
         output config file path (default "")
   -max-latency duration
@@ -82,6 +90,8 @@ Usage of clash-speedtest:
         stop testing after this many results pass filters (0 disables)
   -rename
         rename nodes with IP location and speed
+  -rename-template string
+        name template for renaming (Go text/template). Placeholders: {{.OriginalName}}, {{.Flag}}, {{.CountryCode}}, {{.Index}}, {{.Direction}}, {{.Speed}}, {{.SpeedUnit}}, {{.LatencyMs}}, {{.DownloadSpeedMBps}}, {{.UploadSpeedMBps}}, {{.Unlock}}. Empty = default format
   -fast
         fast mode (alias for --speed-mode fast)
   -gist-token string
@@ -143,7 +153,7 @@ Premium|广港|IEPL|05                        	3.87MB/s    	249.00ms
 > clash-speedtest -c config.yaml -output result.yaml -gist-token "ghp_xxx" -gist-address "https://gist.github.com/user/abc123"
 # 测试完成后，会将 result.yaml 上传到指定的 Gist，文件名与 -output 保持一致（去除目录前缀）
 # gist-address 可以是完整的 Gist URL，也可以是 Gist ID（如 abc123）
-# Gist/Repo 上传与远程配置 URL 加载默认遵循环境代理变量（HTTPS_PROXY/HTTP_PROXY）。
+# 远程配置 URL 加载遵循环境代理变量（HTTPS_PROXY/HTTP_PROXY），直连失败时在 Windows 上还会尝试系统代理；Gist/Repo 上传仅遵循环境代理变量。
 
 # 8. 上传到 GitHub 仓库文件（默认写入 output 文件名）
 > clash-speedtest -c config.yaml -output result.yaml -repo-token "ghp_xxx" -repo-address "user/repo"
@@ -151,6 +161,11 @@ Premium|广港|IEPL|05                        	3.87MB/s    	249.00ms
 
 # 9. 上传到 GitHub 仓库指定分支与路径
 > clash-speedtest -c config.yaml -output result.yaml -repo-token "ghp_xxx" -repo-address "https://github.com/user/repo" -repo-file-path "configs/subscriptions/result.yaml" -repo-branch "main"
+
+# 10. 节点级并发测速 + 流媒体/AI 解锁检测 + 保留原名重命名
+> clash-speedtest -c config.yaml -parallel 8 -unlock netflix,youtube,disney,openai,claude,tiktok -unlock-require netflix,openai -output result.yaml -rename-template '{{.OriginalName}} | {{.Direction}} {{.Speed}}{{.SpeedUnit}} {{.Unlock}}'
+# -parallel 控制同时测速的节点数（默认 1，顺序输出保持稳定）；-concurrent 控制单节点内的下载/上传并发连接数
+# -unlock 仅在节点通过基础筛选后执行，默认关闭；-unlock-require 可同时作用于 -output 筛选与 -early-stop
 ```
 
 ## GitHub Token 创建与权限
@@ -195,6 +210,14 @@ Premium|广港|IEPL|05                        	3.87MB/s    	249.00ms
 - `404 Not Found`：仓库地址/路径/分支不正确，或 token 对该仓库不可见。
 
 > 安全建议：不要把 token 提交到仓库；优先通过环境变量或 CI Secret 注入。
+
+## 订阅加载说明
+
+1. 支持 Clash/Mihomo YAML 配置，也支持 base64 编码的分享链接订阅（`vmess://`、`vless://`、`trojan://`、`ss://` 等格式会自动识别并转换）。个别无法解析的节点会被跳过，并在界面底部以黄色警告列出，不会中断其余节点的测速。
+2. 如果一个节点都没有加载到，程序会直接打印原因（HTTP 状态码、返回内容的类型和大小、被 `-f`/`-b` 过滤等）并以非零状态退出，不再显示 `0/0`。返回内容本身不会被打印，以免泄露节点信息。
+3. 通过 http(s) 地址加载订阅时默认直连；设置了 `HTTPS_PROXY`/`HTTP_PROXY` 环境变量则走该代理。直连失败且 Windows 开启了系统代理时，会自动改走系统代理重试一次（机场自己的订阅入口往往只对直连开放，所以不会反过来优先走代理）。设置 `NO_PROXY=*` 可以禁止使用系统代理；PAC 自动配置脚本不会被解析。
+4. 订阅服务器通常按 User-Agent 判断客户端类型，部分机场还会校验版本号。默认发送的是 mihomo 内核自己的标识 `clash.meta/<内核版本>`；如果服务器返回 4xx 并提示“没有兼容节点”或“未知客户端”，用 `-ua` 指定一个带版本号的客户端标识，例如 `-ua "mihomo/1.19.35"`。
+5. `-v` 会同时显示内置的 mihomo 内核版本。
 
 ## 测速原理
 
